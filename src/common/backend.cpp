@@ -12,6 +12,7 @@
 #include <thread>
 #include <utility>
 
+#include "cpu-quota.h"
 #include "error.h"
 #include "ggml-cpu.h"
 #include "log.h"
@@ -24,6 +25,9 @@
 #else
 #include <fstream>
 #include <sstream>
+#endif
+#ifdef __linux__
+#include <sched.h>
 #endif
 #ifdef __EMSCRIPTEN_PTHREADS__
 #include <emscripten/threading.h>
@@ -66,6 +70,20 @@ std::optional<std::string> read_line(const std::string & path) {
     std::string line;
     if (!f || !std::getline(f, line)) return std::nullopt;
     return line;
+}
+#endif
+
+#if defined(__linux__)
+/** The CPUs the process may run on, as taskset or a container's cpuset restricts it, or none where it cannot tell. */
+std::set<int> allowed_cpus() {
+    std::set<int> out;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof set, &set) != 0) return out;
+    for (int c = 0; c < CPU_SETSIZE; c++) {
+        if (CPU_ISSET(c, &set)) out.insert(c);
+    }
+    return out;
 }
 #endif
 
@@ -157,18 +175,31 @@ int default_threads() {
             if (cores > 0) return cores;
         }
 #else
+#if defined(__linux__)
+        const std::set<int> allowed = allowed_cpus();
+        // A container's CPU limit is a quota, which neither the CPUs online nor the affinity show: on a RunPod pod
+        // given 13.6 CPUs of a host of 64 cores (2026-12-02), five recognition workers sharing it, most of them of 64
+        // threads, took 0.2 to 0.9 s an utterance, and five of 2 threads 0.03 to 0.08 s.
+        const int quota = cpu_quota().value_or(std::numeric_limits<int>::max());
+#else
+        const std::set<int> allowed;
+        const int quota = std::numeric_limits<int>::max();
+#endif
         // An Intel CPU with performance and efficiency cores lists its performance cores' logical processors here.
         const std::optional<std::string> listed = read_line("/sys/devices/cpu_core/cpus");
         const std::optional<std::string> online = listed ? listed : read_line("/sys/devices/system/cpu/online");
         std::set<std::pair<std::string, std::string>> cores;
         if (online) {
             for (int c : cpu_list(*online)) {
+                if (!allowed.empty() && allowed.count(c) == 0) continue;
                 const std::string topology = "/sys/devices/system/cpu/cpu" + std::to_string(c) + "/topology/";
                 const auto package = read_line(topology + "physical_package_id"), core = read_line(topology + "core_id");
                 if (package && core) cores.insert({*package, *core});
             }
         }
-        if (!cores.empty()) return (int) cores.size();
+        if (!cores.empty()) return std::min(quota, (int) cores.size());
+        if (!allowed.empty()) return std::min(quota, (int) allowed.size());
+        return std::min(quota, (int) std::max(1u, std::thread::hardware_concurrency()));
 #endif
         return (int) std::max(1u, std::thread::hardware_concurrency());
     }());
