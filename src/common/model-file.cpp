@@ -397,6 +397,10 @@ int64_t ModelFile::tensor_count() const {
     return gguf_get_n_tensors(gguf_.get());
 }
 
+std::string ModelFile::tensor_name(int64_t index) const {
+    return gguf_get_tensor_name(gguf_.get(), index);
+}
+
 float ModelFile::f32(const std::string & key) const {
     return gguf_get_val_f32(gguf_.get(), key_id(key, GGUF_TYPE_FLOAT32));
 }
@@ -537,9 +541,11 @@ ModelIdentity read_identity(const ModelFile & file) {
     const uint32_t value = file.u32("general.file_type");
     const WeightType * named = nullptr;
     std::string known;
-    for (const WeightType & t : weight_types()) {
-        if (t.file_type == value) named = &t;
-        known += (known.empty() ? "" : ", ") + std::to_string(t.file_type) + " (" + tensor_type_text(t.type) + ")";
+    for (const auto * list : {&weight_types(), &converted_weight_types()}) {
+        for (const WeightType & t : *list) {
+            if (t.file_type == value) named = &t;
+            known += (known.empty() ? "" : ", ") + std::to_string(t.file_type) + " (" + tensor_type_text(t.type) + ")";
+        }
     }
     if (!named) {
         throw file_error("the key general.file_type of " + file.path() + " is " + std::to_string(value) +

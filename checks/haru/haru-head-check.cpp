@@ -1,7 +1,7 @@
-// Checks Haru's output and MeanFlow head against the official implementation on a dump of reference/haru/dump.py, from
-// the hidden state of each frame the dump draws: the text logits, the float32 logits of PAD and EOP and whether they
-// keep the dump's choice between the two, then the head's condition, each of its layers, its normalized latents with the
-// dump's noise, and the latents the codec decodes.
+// Checks Haru's output and MeanFlow head against the official implementation on a dump of reference/haru/dump.py or
+// dump_moe.py, from the hidden state of each frame the dump draws: the text logits, the float32 logits of PAD and EOP
+// and whether they keep the dump's choice between the two, then the head's condition, each of its layers, its
+// normalized latents with the dump's noise, and the latents the codec decodes.
 //
 // usage: haru-head-check <model.gguf> <dump dir> [gpu|cpu|device name]
 
@@ -46,11 +46,12 @@ int main(int argc, char ** argv) {
         return 2;
     }
     const std::filesystem::path dir = std::filesystem::u8path(args[2]);
-    if (!takes_weights(args[1], model_layout, {"F32"}, "its thresholds are those measured with them")) return 2;
+    if (!takes_weights(args[1], model_layout, {"F32", "NVFP4", "IQ2_S"}, "its thresholds are those measured with them")) return 2;
+    const bool trained = read_identity(ModelFile(args[1], model_layout)).weight_type != "F32";
     ggml_backend_t backend = init_backend(args.size() > 3 ? args[3] : "");
     std::printf("backend: %s\n", ggml_backend_name(backend));
     const ModelFile model(args[1], backend, model_layout, [](const std::string & name) {
-        return name == "token_embd" || name == "output_silent" || name.rfind("head.", 0) == 0;
+        return name == "token_embd" || name == "output" || name == "output_silent" || name.rfind("head.", 0) == 0;
     });
     std::ifstream meta_file(dir / "meta.json");
     const JsonValue meta = parse_json(std::string(std::istreambuf_iterator<char>(meta_file), std::istreambuf_iterator<char>()));
@@ -66,9 +67,12 @@ int main(int argc, char ** argv) {
     // Measured on an Apple M5 on 2026-11-14 for the ja-listen dump, the lowest SNR: on the CPU 135.5 dB for the logits
     // and 110.4 dB for the head (its third layer); on Metal, whose matrix kernel rounds its inputs to half precision,
     // 79.2 and 52.0 dB, with every frame's largest logit and choice between PAD and EOP the dump's on both. The official
-    // head and logits in bfloat16, as the official code runs them, give 33.1 and 54.5 dB against the float32 dump.
+    // head and logits in bfloat16, as the official code runs them, give 33.1 and 54.5 dB against the float32 dump. For
+    // Haru-122B-A10B-Preview against dump_moe.py's float32 head and logits of the file's own weights, on an EPYC 9535 and
+    // an RTX PRO 6000 with Vulkan on 2026-12-04, both builds and both dumps gave at least 60.4 dB for the logits and
+    // 56.7 dB for the head.
     const bool cpu = ggml_backend_is_cpu(backend);
-    const double logits_db = cpu ? 100 : 60, head_db = cpu ? 100 : 40;
+    const double logits_db = trained ? 50 : cpu ? 100 : 60, head_db = trained ? 45 : cpu ? 100 : 40;
     bool ok = true;
 
     Head head(model, backend);
