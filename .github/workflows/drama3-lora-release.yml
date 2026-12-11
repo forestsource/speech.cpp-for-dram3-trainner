@@ -1,0 +1,55 @@
+name: Build Drama-3 LoRA Windows Binaries
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-vulkan:
+    runs-on: windows-2025
+    env:
+      VULKAN_VERSION: 1.4.357.0
+      CMAKE_OPTIONS: -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      GGML_OPTIONS: -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Vulkan SDK
+        run: |
+          curl.exe -o $env:RUNNER_TEMP/VulkanSDK-Installer.exe -L "https://sdk.lunarg.com/sdk/download/${env:VULKAN_VERSION}/windows/vulkansdk-windows-X64-${env:VULKAN_VERSION}.exe"
+          & "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\${env:VULKAN_VERSION}"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\${env:VULKAN_VERSION}\bin"
+
+      - name: Initialize ggml submodule
+        run: git submodule update --init --depth 1 ggml
+
+      - name: Configure and build (Release Vulkan)
+        run: |
+          $options = "$env:CMAKE_OPTIONS $env:GGML_OPTIONS" -split ' '
+          cmake -B build @options
+          cmake --build build --config Release -j 4 --target speech speech-cli drama3-train-bridge
+
+      - name: Package binaries
+        run: |
+          $archive = "speech-cpp-drama3-win-x64-vulkan.zip"
+          New-Item -ItemType Directory package -Force | Out-Null
+          Copy-Item build/Release/speech.exe, build/Release/speech.dll, build/Release/drama3-train-bridge.exe package/
+          Compress-Archive -Path package/* -DestinationPath $archive -Force
+          Add-Content $env:GITHUB_ENV "ARCHIVE=$archive"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speech-cpp-drama3-win-x64-vulkan
+          path: ${{ env.ARCHIVE }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ARCHIVE }}
