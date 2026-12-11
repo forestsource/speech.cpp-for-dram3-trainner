@@ -45,7 +45,10 @@ public:
     Drama3Engine(const std::string & path, ggml_backend_t backend, int threads)
         : placement_(place_experts(path, backend, threads)),
           model_(path, drama3::model_layout, [&](const std::string & name) { return placement_.place(name, backend); }),
-          synth_(model_, backend, placement_.cpu()) {
+          synth_(model_, backend, placement_.cpu(), []() { const char * v = std::getenv("SPEECH_DRAMA3_LORA"); return v && v[0] != '\0' ? std::string(v) : std::string(); }()) {
+        if (const char * v = std::getenv("SPEECH_DRAMA3_LORA"); v && v[0] != '\0') {
+            std::fprintf(stderr, "Drama 3: loaded LoRA adapter (backbone + audio-decoder) from %s\n", v);
+        }
         voices_.emplace(kNoReference, drama3::Voice{});
     }
 

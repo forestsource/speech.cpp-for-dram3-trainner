@@ -22,18 +22,20 @@ Sampling file_sampling(const ModelFile & m);
 /**
  * The tokens sample_top_k_top_p() draws from and their weights: the logits divided by the temperature, or by 1e-5 where
  * it is smaller, by falling logit, and of them the first, and each other within the first top_k whose probability,
- * accumulated in that order over the softmax of every logit, is at most top_p, so that the token that passes top_p is
- * dropped, where transformers' top-p keeps it. The weights are the probabilities, which the draw normalizes over the
- * tokens kept. sample_top_k_top_p() computes them in float32, whose sum of every probability passes 1 by a few units of
- * rounding, so that a top_p of 1 drops the least likely tokens there and not here; a token whose share is that close to
- * top_p may be kept by one and dropped by the other. A logit that is not a finite number throws an Error of the device,
- * and a temperature that takes the largest logit beyond a float temperature_overflow().
+ * accumulated in that order over the softmax of every logit, is at most top_p (or, when `keep_crossing` is true, whose
+ * preceding cumulative probability is at most top_p, keeping the first token that crosses top_p as transformers' top-p
+ * does). The weights are the probabilities, which the draw normalizes over the tokens kept. sample_top_k_top_p()
+ * computes them in float32, whose sum of every probability passes 1 by a few units of rounding, so that a top_p of 1
+ * drops the least likely tokens there and not here; a token whose share is that close to top_p may be kept by one and
+ * dropped by the other. A logit that is not a finite number throws an Error of the device, and a temperature that takes
+ * the largest logit beyond a float temperature_overflow().
  */
-Candidates candidates(const std::vector<float> & logits, const Sampling & s);
+Candidates candidates(const std::vector<float> & logits, const Sampling & s, bool keep_crossing = false);
 
 /**
  * How Drama 3 draws the main token and the codes of a frame: with a request's settings, and with the settings of the
- * file's redraw for a main token that repeats one of the last main tokens, as the official audio decoder draws them.
+ * file's redraw for a main token that repeats one of the last main tokens. Main-token draws keep the first token that
+ * crosses top_p; residual codebook draws cap top_k at 30 and drop tokens that cross top_p.
  */
 class FrameSampler {
 public:
@@ -43,12 +45,16 @@ public:
      * The main token of the frame after a row, an id of the text model's vocabulary, from `logits` of the file's
      * output.token_ids, the end id and the semantic ids: drawn with the request's settings by `first`, and, where that
      * draw is a semantic id among the last repeat.window ids of `history`, the main tokens of the rows so far, prompt
-     * rows included, drawn again with the redraw's settings by `again`. Both numbers come from uniform(), and the
-     * official sampler draws both for every frame.
+     * rows included, drawn again with the redraw's settings by `again`. Both draws keep the first token whose
+     * cumulative probability crosses top_p. Both numbers come from uniform(), and the official sampler draws both for
+     * every frame.
      */
     int32_t main(const std::vector<float> & logits, const std::vector<int32_t> & history, double first, double again) const;
 
-    /** A code of a frame's residual codebooks from its head's `logits`, drawn with the request's settings by `u`. */
+    /**
+     * A code of a frame's residual codebooks from its head's `logits`, drawn with the request's settings capped at
+     * top_k <= 30 (dropping tokens that cross top_p) by `u`.
+     */
     int32_t code(const std::vector<float> & logits, double u) const;
 
     bool semantic(int32_t id) const { return id >= semantic_begin_ && id <= semantic_end_; }

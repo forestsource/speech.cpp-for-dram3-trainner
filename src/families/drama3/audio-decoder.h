@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "keys-values.h"
+#include "lora.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "graph.h"
@@ -39,6 +41,12 @@ public:
     /** The rows run so far. */
     int64_t n_past() const { return n_past_; }
 
+    /** Loads and validates a trained LoRA adapter directory (adapter_meta.json + adapter_model.safetensors). */
+    void load_lora(const std::string & adapter_dir);
+    /** Attaches a non-owning shared LoRA adapter (e.g. owned by Synthesizer) without duplicating GPU buffers. */
+    void set_lora(const LoraAdapter * lora);
+    bool has_lora() const { return active_lora() != nullptr; }
+
     /** Starts a sequence of at most `rows` rows, giving the layers' keys and values room for them. */
     void start(int64_t rows);
 
@@ -63,8 +71,7 @@ public:
 
     /**
      * Runs the row after n_past(), of state `hidden`, [dim], and frame `frame`, and draws the codes of the frame after
-     * it, whose main token is `main`: the first code from `main`, and each other from its head's logits by `choose`.
-     * Returns the frame's codes. `outputs`, when given, receives each layer's output, [dim] by layer.
+     * it, whose main token is `main`: the first code from `main`, and each other from its head's logits by `choose`.\n     * Returns the frame's codes. `outputs`, when given, receives each layer's output, [dim] by layer.
      */
     std::vector<int32_t> step(const std::vector<float> & hidden, const std::vector<int32_t> & frame, int32_t main,
                               const ChooseCode & choose, std::vector<std::vector<float>> * outputs = nullptr);
@@ -89,6 +96,8 @@ private:
 
     bool semantic(int32_t id) const { return id >= semantic_begin_ && id <= semantic_end_; }
 
+    const LoraAdapter * active_lora() const { return borrowed_lora_ ? borrowed_lora_ : lora_.get(); }
+
     ggml_backend_t backend_;
     const ModelFile & m_;
     ggml_gallocr_t allocr_ = nullptr;
@@ -96,6 +105,8 @@ private:
     float eps_ = 0, rope_base_ = 0;
     int32_t semantic_begin_ = 0, semantic_end_ = 0;
     std::unique_ptr<KeysValues> cache_;
+    std::unique_ptr<LoraAdapter> lora_;
+    const LoraAdapter * borrowed_lora_ = nullptr;
     int64_t n_past_ = 0;
 };
 

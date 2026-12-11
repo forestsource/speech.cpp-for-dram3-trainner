@@ -55,6 +55,20 @@ AudioDecoder::~AudioDecoder() {
     if (allocr_) ggml_gallocr_free(allocr_);
 }
 
+void AudioDecoder::load_lora(const std::string & adapter_dir) {
+    borrowed_lora_ = nullptr;
+    if (adapter_dir.empty()) {
+        lora_.reset();
+        return;
+    }
+    lora_ = std::make_unique<LoraAdapter>(adapter_dir, m_, backend_);
+}
+
+void AudioDecoder::set_lora(const LoraAdapter * lora) {
+    lora_.reset();
+    borrowed_lora_ = lora;
+}
+
 void AudioDecoder::start(int64_t rows) {
     if (!cache_ || cache_->capacity() < rows) {
         cache_.reset();
@@ -72,27 +86,34 @@ ggml_tensor * AudioDecoder::layer(Graph & g, int l, ggml_tensor * hidden, ggml_t
     ggml_context * c = g.ctx();
     const std::string p = layer_name(l, shared_);
     const auto norm = [&](ggml_tensor * x, const std::string & name) { return ggml_mul(c, ggml_rms_norm(c, x, eps_), m_.tensor(p + name)); };
+    const LoraAdapter * lora = active_lora();
+    const auto mm = [&](const std::string & suffix, ggml_tensor * inp, bool f32_act = false) -> ggml_tensor * {
+        const std::string full = p + suffix;
+        ggml_tensor * w = m_.tensor(full);
+        if (lora) return lora->apply_mul_mat(c, full, w, inp, f32_act);
+        return f32_act ? mul_mat_f32_activations(c, w, inp) : mul_mat(c, w, inp);
+    };
     const int64_t n = r.n;
 
     ggml_tensor * e = ggml_mul(c, ggml_get_rows(c, m_.tensor(p + "embd"), codes), r.audio);
     if (l == 0 && r.unseen) e = ggml_add(c, e, r.unseen);
-    ggml_tensor * x = mul_mat(c, m_.tensor(p + "eh_proj"), ggml_concat(c, norm(e, "enorm"), norm(hidden, "hnorm"), 0));
+    ggml_tensor * x = mm("eh_proj", ggml_concat(c, norm(e, "enorm"), norm(hidden, "hnorm"), 0));
 
     ggml_tensor * h = norm(x, "attn_norm");
-    ggml_tensor * q = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "attn_q"), h), head_dim_, heads_, n);
-    ggml_tensor * k = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "attn_k"), h), head_dim_, kv_heads_, n);
-    ggml_tensor * v = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "attn_v"), h), head_dim_, kv_heads_, n);
-    ggml_tensor * gate = ggml_sigmoid(c, mul_mat(c, m_.tensor(p + "attn_gate"), h));
+    ggml_tensor * q = ggml_reshape_3d(c, mm("attn_q", h), head_dim_, heads_, n);
+    ggml_tensor * k = ggml_reshape_3d(c, mm("attn_k", h), head_dim_, kv_heads_, n);
+    ggml_tensor * v = ggml_reshape_3d(c, mm("attn_v", h), head_dim_, kv_heads_, n);
+    ggml_tensor * gate = ggml_sigmoid(c, mm("attn_gate", h));
     // RoPE turns the first rotary_dim channels of each head in adjacent pairs, ggml's normal mode.
     q = ggml_rope_ext(c, norm(q, "attn_q_norm"), r.positions, nullptr, rotary_dim_, GGML_ROPE_TYPE_NORMAL, 0, rope_base_, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
     k = ggml_rope_ext(c, norm(k, "attn_k_norm"), r.positions, nullptr, rotary_dim_, GGML_ROPE_TYPE_NORMAL, 0, rope_base_, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
 
     ggml_tensor * o = ggml_mul(c, cache_->attend(g, l, q, k, v, r.first, r.mask), gate);
-    x = ggml_add(c, x, mul_mat(c, m_.tensor(p + "attn_output"), o));
+    x = ggml_add(c, x, mm("attn_output", o));
 
     h = norm(x, "ffn_norm");
-    h = ggml_mul(c, ggml_silu(c, mul_mat(c, m_.tensor(p + "ffn_gate"), h)), mul_mat(c, m_.tensor(p + "ffn_up"), h));
-    x = ggml_add(c, x, mul_mat_f32_activations(c, m_.tensor(p + "ffn_down"), h));
+    h = ggml_mul(c, ggml_silu(c, mm("ffn_gate", h)), mm("ffn_up", h));
+    x = ggml_add(c, x, mm("ffn_down", h, true));
     return norm(x, "final_norm");
 }
 

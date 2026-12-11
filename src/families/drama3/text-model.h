@@ -8,6 +8,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "graph.h"
+#include "lora.h"
 #include "model-file.h"
 #include "qwen35-decoder.h"
 
@@ -40,6 +41,17 @@ public:
     bool attention(int l) const { return decoder_.attention(l); }
     /** The rows run so far. */
     int64_t n_past() const { return decoder_.n_past(); }
+
+    /** Attaches a non-owning LoRA adapter (or nullptr to detach) to the backbone layers. */
+    void set_lora(const LoraAdapter * lora) {
+        if (!lora) {
+            decoder_.set_linear_hook({});
+            return;
+        }
+        decoder_.set_linear_hook([lora](ggml_context * c, const std::string & name, ggml_tensor * w, ggml_tensor * x, bool f32_act) {
+            return lora->apply_mul_mat(c, name, w, x, f32_act);
+        });
+    }
 
     /** Starts a sequence of at most `rows` rows: the attention layers get room for them, and every state starts at 0. */
     void start(int64_t rows) { decoder_.start(rows); }

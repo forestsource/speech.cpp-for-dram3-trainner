@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -51,6 +52,10 @@ public:
     int64_t n_past() const { return n_past_; }
     /** The allocator of the layers' graphs on the model's device, which a caller's own graphs of the model share. */
     ggml_gallocr_t allocator() const { return allocr_; }
+
+    /** Optional hook invoked instead of mul_mat / mul_mat_f32_activations for non-expert linear projections (e.g. LoRA). */
+    using LinearHook = std::function<ggml_tensor *(ggml_context *, const std::string &, ggml_tensor *, ggml_tensor *, bool)>;
+    void set_linear_hook(LinearHook hook) { linear_hook_ = std::move(hook); }
 
     /** Starts a sequence of at most `rows` rows: the attention layers get room for them, and every state starts at 0. */
     void start(int64_t rows);
@@ -105,6 +110,7 @@ public:
 private:
     struct States;
 
+    ggml_tensor * mm(ggml_context * c, const std::string & name, ggml_tensor * x, bool f32_act = false) const;
     ggml_tensor * attention_mixer(Graph & g, int l, ggml_tensor * x, int64_t first, ggml_tensor * pos, ggml_tensor * mask);
     ggml_tensor * delta_mixer(Graph & g, int l, ggml_tensor * x);
     /** The experts and the shared expert on `x`, and the router's logits in `router`. */
@@ -143,4 +149,5 @@ private:
     /** The index of each layer among the attention layers or the Gated DeltaNet layers of the run. */
     std::vector<int> slot_;
     int64_t capacity_ = 0, n_past_ = 0;
+    LinearHook linear_hook_;
 };

@@ -26,8 +26,13 @@ struct Synthesizer::Chunk {
     bool ended = false, stopped = false;
 };
 
-Synthesizer::Synthesizer(const ModelFile & m, ggml_backend_t backend, ggml_backend_t cpu)
+Synthesizer::Synthesizer(const ModelFile & m, ggml_backend_t backend, ggml_backend_t cpu, const std::string & lora_dir)
     : m_(m), prompt_(m), text_(m, backend, 0, -1, cpu), decoder_(m, backend), codec_(m, backend) {
+    if (!lora_dir.empty()) {
+        lora_ = std::make_unique<LoraAdapter>(lora_dir, m_, backend);
+        text_.set_lora(lora_.get());
+        decoder_.set_lora(lora_.get());
+    }
     chunk_bytes_ = m.size("drama3.generation.chunk_bytes");
     chunk_speakers_ = m.size("drama3.generation.chunk_speakers");
     recent_turns_ = m.u32("drama3.generation.recent_turns");

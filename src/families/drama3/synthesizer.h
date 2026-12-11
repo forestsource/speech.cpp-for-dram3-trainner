@@ -2,12 +2,14 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "audio-decoder.h"
 #include "codec.h"
+#include "lora.h"
 #include "model-file.h"
 #include "prompt.h"
 #include "sampler.h"
@@ -51,7 +53,8 @@ public:
      * The synthesizer of the loaded model file `m`, which outlives it; where `m` holds the experts of some layers in the
      * CPU's memory, `cpu` is the CPU's backend, which outlives it too.
      */
-    Synthesizer(const ModelFile & m, ggml_backend_t backend, ggml_backend_t cpu = nullptr);
+    Synthesizer(const ModelFile & m, ggml_backend_t backend, ggml_backend_t cpu = nullptr,
+                const std::string & lora_dir = "");
 
     int sample_rate() const { return codec_.sample_rate(); }
     int samples_per_frame() const { return codec_.hop(); }
@@ -83,6 +86,7 @@ private:
 
     const ModelFile & m_;
     Prompt prompt_;
+    std::unique_ptr<LoraAdapter> lora_;
     TextModel text_;
     AudioDecoder decoder_;
     Codec codec_;

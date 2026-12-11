@@ -13,6 +13,9 @@ namespace {
 /** The temperature below which sample_top_k_top_p() takes 1e-5, so that a temperature of 0 divides by no zero. */
 constexpr float kMinTemperature = 1e-5f;
 
+/** Upper bound on top_k for residual codebook heads (sglang-omni #2890). */
+constexpr int kMaxCodebookTopK = 30;
+
 Sampling read_sampling(const ModelFile & m, const std::string & prefix) {
     Sampling s;
     s.temperature = m.f32(prefix + "temperature");
@@ -27,7 +30,7 @@ Sampling file_sampling(const ModelFile & m) {
     return read_sampling(m, "drama3.sampling.");
 }
 
-Candidates candidates(const std::vector<float> & logits, const Sampling & s) {
+Candidates candidates(const std::vector<float> & logits, const Sampling & s, bool keep_crossing) {
     const float t = std::max(s.temperature, kMinTemperature);
     const int n = (int) logits.size();
     std::vector<float> scaled((size_t) n);
@@ -51,10 +54,11 @@ Candidates candidates(const std::vector<float> & logits, const Sampling & s) {
     double cumulative = 0;
     for (int r = 0; r < k; r++) {
         const double p = std::exp((double) scaled[(size_t) order[(size_t) r]] - top);
-        cumulative += p / sum;
-        if (r > 0 && cumulative > s.top_p) break;
+        const double next_cumulative = cumulative + p / sum;
+        if (r > 0 && (keep_crossing ? cumulative > s.top_p : next_cumulative > s.top_p)) break;
         c.tokens.push_back(order[(size_t) r]);
         c.weights.push_back(p);
+        cumulative = next_cumulative;
     }
     return c;
 }
@@ -68,9 +72,9 @@ FrameSampler::FrameSampler(const ModelFile & m, const Sampling & request)
       token_ids_(m.i32_array("drama3.output.token_ids")) {}
 
 int32_t FrameSampler::main(const std::vector<float> & logits, const std::vector<int32_t> & history, double first, double again) const {
-    const Candidates drawn = candidates(logits, request_);
+    const Candidates drawn = candidates(logits, request_, /*keep_crossing=*/true);
     const int32_t id = token_ids_[(size_t) drawn.tokens[(size_t) pick(drawn.weights, first)]];
-    const Candidates redrawn = candidates(logits, repeat_);
+    const Candidates redrawn = candidates(logits, repeat_, /*keep_crossing=*/true);
     const int32_t other = token_ids_[(size_t) redrawn.tokens[(size_t) pick(redrawn.weights, again)]];
     // A semantic id alone is drawn again: the window begins with prompt rows, whose text holds the end id of the user's
     // turn, and an end of speech is never drawn again.
@@ -79,7 +83,9 @@ int32_t FrameSampler::main(const std::vector<float> & logits, const std::vector<
 }
 
 int32_t FrameSampler::code(const std::vector<float> & logits, double u) const {
-    const Candidates c = candidates(logits, request_);
+    Sampling code_sampling = request_;
+    code_sampling.top_k = std::min(code_sampling.top_k, kMaxCodebookTopK);
+    const Candidates c = candidates(logits, code_sampling, /*keep_crossing=*/false);
     return c.tokens[(size_t) pick(c.weights, u)];
 }
 

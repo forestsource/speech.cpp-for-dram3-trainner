@@ -1,3 +1,24 @@
+> **フォーク版の注記（`speech-cpp-for-dram3-trainner`）**
+>
+> 本リポジトリは [`nyosegawa/speech.cpp`](https://github.com/nyosegawa/speech.cpp) を **Drama-3 GGUF LoRA 学習・推論対応** のために拡張したフォークです。
+>
+> - **ベースとした本家コミット（`speech.cpp`）**: [`a2f6aaa095597b612d680deaf725bce0eb203bb0`](https://github.com/nyosegawa/speech.cpp/commit/a2f6aaa095597b612d680deaf725bce0eb203bb0) (`v0.12.0`, 2026-12-04)
+> - **ベースとした `ggml` サブモジュールコミット**: `2e0321200c448d94b3528ff69e432125967a8430` (2026-11-29)
+> - 差分の確認コマンド: `git diff a2f6aaa095597b612d680deaf725bce0eb203bb0`（`ggml` は `git -C ggml diff 2e0321200c448d94b3528ff69e432125967a8430`）
+>
+> 本家からの主な変更点は以下の通りです：
+>
+> 1. **推論時の動的 LoRA 読み込み対応（`drama3-gguf-lora-v2` / `v1`）**（`src/families/drama3/lora.{h,cpp}`, `src/common/qwen35-decoder.{h,cpp}`, `src/families/drama3/{text-model.h,audio-decoder.*,synthesizer.*}`, `src/engines/drama3-engine.cpp`）:
+>    - `LinearHook`（`set_linear_hook`）および `SPEECH_DRAMA3_LORA` 環境変数による動的 LoRA 適用を実装し、Qwen3.5-MoE バックボーン層（`blk.<L>.*`）と Audio Decoder 全 13 層（`ad.*`）の両方の LoRA 推論に対応。
+> 2. **学習用特徴抽出ブリッジの追加（`drama3-train-bridge`）**（`CMakeLists.txt`, `tools/drama3-train-bridge/main.cpp`）:
+>    - `encode-wav`、`prompt-rows`、`extract-hidden`（`--split-layer` 対応）、および 1 回のモデル読み込みで一括前処理を行う `prepare-batch` サブコマンドを持つ `drama3-train-bridge` ターゲットを追加。
+> 3. **Drama-3 向け CUDA バックエンド修正**（`ggml/src/ggml-cuda/ggml-cuda.cu`）:
+>    - `ggml_cuda_mul_mat` / `ggml_cuda_mul_mat_id` の `GGML_PREC_F32` 活性化ディスパッチを修正（`mmq.cu` のアサーション落ち解消）し、F32 活性化対応の `Q4_K` / `Q8_0` カーネル（`k_mul_mat_vec_q4_K_f32_act`, `k_mul_mat_vec_q8_0_f32_act`）を追加して `CUDA0` 推論に対応。
+> 4. **Drama-3 サンプラー調整**（`src/families/drama3/sampler.{h,cpp}`）:
+>    - Drama-3 向けのサンプリング挙動を調整。
+
+---
+
 <p align="center"><img src="docs/images/banner.png" alt="speech.cpp" width="768"></p>
 
 <p align="center">

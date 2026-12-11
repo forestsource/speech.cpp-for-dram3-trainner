@@ -148,20 +148,26 @@ void Qwen35Decoder::rewind(int64_t rows) {
     n_past_ = rows;
 }
 
+ggml_tensor * Qwen35Decoder::mm(ggml_context * c, const std::string & name, ggml_tensor * x, bool f32_act) const {
+    ggml_tensor * w = m_.tensor(name);
+    if (linear_hook_) return linear_hook_(c, name, w, x, f32_act);
+    return f32_act ? mul_mat_f32_activations(c, w, x) : mul_mat(c, w, x);
+}
+
 ggml_tensor * Qwen35Decoder::attention_mixer(Graph & g, int l, ggml_tensor * x, int64_t first, ggml_tensor * pos, ggml_tensor * mask) {
     ggml_context * c = g.ctx();
     const std::string p = layer_name(l);
     const int64_t n = x->ne[1];
     const auto norm = [&](ggml_tensor * t, const std::string & name) { return ggml_mul(c, ggml_rms_norm(c, t, eps_), m_.tensor(p + name)); };
-    ggml_tensor * q = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "attn_q"), x), head_dim_, heads_, n);
-    ggml_tensor * k = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "attn_k"), x), head_dim_, kv_heads_, n);
-    ggml_tensor * v = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "attn_v"), x), head_dim_, kv_heads_, n);
-    ggml_tensor * gate = ggml_sigmoid(c, mul_mat(c, m_.tensor(p + "attn_gate"), x));
+    ggml_tensor * q = ggml_reshape_3d(c, mm(c, p + "attn_q", x), head_dim_, heads_, n);
+    ggml_tensor * k = ggml_reshape_3d(c, mm(c, p + "attn_k", x), head_dim_, kv_heads_, n);
+    ggml_tensor * v = ggml_reshape_3d(c, mm(c, p + "attn_v", x), head_dim_, kv_heads_, n);
+    ggml_tensor * gate = ggml_sigmoid(c, mm(c, p + "attn_gate", x));
     // RoPE turns the first rotary_dim channels of each head in two halves, ggml's NeoX mode.
     q = ggml_rope_ext(c, norm(q, "attn_q_norm"), pos, nullptr, rotary_dim_, GGML_ROPE_TYPE_NEOX, 0, rope_theta_, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
     k = ggml_rope_ext(c, norm(k, "attn_k_norm"), pos, nullptr, rotary_dim_, GGML_ROPE_TYPE_NEOX, 0, rope_theta_, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
     ggml_tensor * o = ggml_mul(c, keys_values_->attend(g, slot_[(size_t) l], q, k, v, first, mask), gate);
-    return mul_mat(c, m_.tensor(p + "attn_output"), o);
+    return mm(c, p + "attn_output", o);
 }
 
 ggml_tensor * Qwen35Decoder::delta_mixer(Graph & g, int l, ggml_tensor * x) {
@@ -172,7 +178,7 @@ ggml_tensor * Qwen35Decoder::delta_mixer(Graph & g, int l, ggml_tensor * x) {
     ggml_tensor * state = states_->delta[(size_t) slot_[(size_t) l]];
 
     // The causal convolution runs over the rows before these, whose inputs the state keeps, and these.
-    ggml_tensor * qkv = mul_mat(c, m_.tensor(p + "ssm_in_qkv"), x);
+    ggml_tensor * qkv = mm(c, p + "ssm_in_qkv", x);
     ggml_tensor * rows = ggml_concat(c, conv_state, ggml_cont(c, ggml_transpose(c, qkv)), 0);
     g.copy(ggml_view_2d(c, rows, conv_width_ - 1, channels, rows->nb[1], (size_t) n * rows->nb[0]), conv_state);
     ggml_tensor * mixed = ggml_silu(c, ggml_ssm_conv(c, ggml_reshape_3d(c, rows, conv_width_ - 1 + n, channels, 1), m_.tensor(p + "ssm_conv1d")));
@@ -207,9 +213,9 @@ ggml_tensor * Qwen35Decoder::delta_mixer(Graph & g, int l, ggml_tensor * x) {
     ggml_tensor * core = ggml_view_3d(c, out, value_dim_, value_heads_, n, (size_t) value_dim_ * sizeof(float),
                                       (size_t) value_dim_ * value_heads_ * sizeof(float), 0);
     g.copy(ggml_view_3d(c, out, key_dim_, value_dim_, value_heads_, state->nb[1], state->nb[2], outputs * sizeof(float)), state);
-    ggml_tensor * z = ggml_reshape_3d(c, mul_mat(c, m_.tensor(p + "ssm_in_z"), x), value_dim_, value_heads_, n);
+    ggml_tensor * z = ggml_reshape_3d(c, mm(c, p + "ssm_in_z", x), value_dim_, value_heads_, n);
     core = ggml_mul(c, ggml_mul(c, ggml_rms_norm(c, ggml_cont(c, core), eps_), m_.tensor(p + "ssm_norm")), ggml_silu(c, z));
-    return mul_mat(c, m_.tensor(p + "ssm_out"), ggml_reshape_2d(c, core, (int64_t) value_heads_ * value_dim_, n));
+    return mm(c, p + "ssm_out", ggml_reshape_2d(c, core, (int64_t) value_heads_ * value_dim_, n));
 }
 
 ggml_tensor * Qwen35Decoder::experts(Graph & g, int l, ggml_tensor * x, ggml_tensor ** router) {
@@ -239,8 +245,9 @@ ggml_tensor * Qwen35Decoder::experts(Graph & g, int l, ggml_tensor * x, ggml_ten
         ggml_tensor * one = ggml_view_2d(c, down, h_, n, down->nb[2], (size_t) e * down->nb[1]);
         sum = sum ? ggml_add(c, sum, one) : one;
     }
-    ggml_tensor * shared = mul_mat_f32_activations(c, m_.tensor(p + "ffn_down_shexp"),
-                                                   ggml_mul(c, ggml_silu(c, mul_mat(c, m_.tensor(p + "ffn_gate_shexp"), x)), mul_mat(c, m_.tensor(p + "ffn_up_shexp"), x)));
+    ggml_tensor * shared = mm(c, p + "ffn_down_shexp",
+                              ggml_mul(c, ggml_silu(c, mm(c, p + "ffn_gate_shexp", x)), mm(c, p + "ffn_up_shexp", x)),
+                              true);
     shared = ggml_mul(c, shared, ggml_sigmoid(c, mul_mat(c, m_.tensor(p + "ffn_gate_inp_shexp"), x)));
     return ggml_add(c, sum, shared);
 }

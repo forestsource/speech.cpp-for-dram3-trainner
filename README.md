@@ -1,3 +1,24 @@
+> **Fork Notice (`speech-cpp-for-dram3-trainner`)**
+>
+> This is a modified fork of [`nyosegawa/speech.cpp`](https://github.com/nyosegawa/speech.cpp) tailored for **Drama-3 GGUF LoRA training & inference**.
+>
+> - **Upstream Base Commit (`speech.cpp`)**: [`a2f6aaa095597b612d680deaf725bce0eb203bb0`](https://github.com/nyosegawa/speech.cpp/commit/a2f6aaa095597b612d680deaf725bce0eb203bb0) (`v0.12.0`, 2026-12-04)
+> - **Upstream `ggml` Submodule Base Commit**: `2e0321200c448d94b3528ff69e432125967a8430` (2026-11-29)
+> - Inspect diff from base: `git diff a2f6aaa095597b612d680deaf725bce0eb203bb0` (and `git -C ggml diff 2e0321200c448d94b3528ff69e432125967a8430`)
+>
+> Key changes from upstream:
+>
+> 1. **Runtime LoRA Support (`drama3-gguf-lora-v2` / `v1`)** (`src/families/drama3/lora.{h,cpp}`, `src/common/qwen35-decoder.{h,cpp}`, `src/families/drama3/{text-model.h,audio-decoder.*,synthesizer.*}`, `src/engines/drama3-engine.cpp`):
+>    - Added `LinearHook` (`set_linear_hook`) and dynamic LoRA loading via `SPEECH_DRAMA3_LORA` for both Qwen3.5-MoE backbone layers (`blk.<L>.*`) and all 13 Codebook-MTP audio decoder layers (`ad.*`).
+> 2. **Training Feature-Extraction Bridge (`drama3-train-bridge`)** (`CMakeLists.txt`, `tools/drama3-train-bridge/main.cpp`):
+>    - Added the `drama3-train-bridge` executable with `encode-wav`, `prompt-rows`, `extract-hidden` (`--split-layer`), and single-load `prepare-batch` subcommands for Drama-3 LoRA dataset preparation and numerical parity verification.
+> 3. **CUDA Backend Support for Drama-3** (`ggml/src/ggml-cuda/ggml-cuda.cu`):
+>    - Fixed `GGML_PREC_F32` activation dispatch in `ggml_cuda_mul_mat` / `ggml_cuda_mul_mat_id` (preventing `mmq.cu` assertion failures) and added F32-activation `Q4_K` / `Q8_0` vector-matrix kernels (`k_mul_mat_vec_q4_K_f32_act`, `k_mul_mat_vec_q8_0_f32_act`) for native `CUDA0` inference.
+> 4. **Drama-3 Sampler Updates** (`src/families/drama3/sampler.{h,cpp}`):
+>    - Adjusted semantic/codebook sampling behavior for Drama-3.
+
+---
+
 <p align="center"><img src="docs/images/banner.png" alt="speech.cpp" width="768"></p>
 
 <p align="center">

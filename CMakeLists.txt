@@ -246,6 +246,7 @@ speech_family(drama3
     src/families/drama3/layout.cpp
     src/families/drama3/codec.cpp
     src/families/drama3/sampler.cpp
+    src/families/drama3/lora.cpp
     src/families/drama3/audio-decoder.cpp
     src/families/drama3/text-model.cpp
     src/families/drama3/prompt.cpp
@@ -683,6 +684,11 @@ target_link_libraries(drama3-text-model-check PRIVATE drama3)
 add_executable(drama3-prompt-check checks/drama3/drama3-prompt-check.cpp tools/common/json-reader.cpp)
 target_include_directories(drama3-prompt-check PRIVATE checks tools/common)
 target_link_libraries(drama3-prompt-check PRIVATE drama3)
+
+# Bridge executable for Drama 3 audio-decoder LoRA training (codec encode, prompt rows, frozen backbone hidden extraction).
+add_executable(drama3-train-bridge tools/drama3-train-bridge/main.cpp tools/common/json-reader.cpp)
+target_include_directories(drama3-train-bridge PRIVATE checks tools/common)
+target_link_libraries(drama3-train-bridge PRIVATE drama3)
 
 add_executable(fft-check checks/common/fft-check.cpp)
 target_link_libraries(fft-check PRIVATE speechcommon)
