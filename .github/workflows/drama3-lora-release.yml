@@ -2,6 +2,12 @@ name: Build Drama-3 LoRA Windows Binaries
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to publish (e.g. v0.12.0-drama3-lora.1). Leave empty for artifact-only build."
+        required: false
+        default: "v0.12.0-drama3-lora.1"
+        type: string
   push:
     tags:
       - "v*"
@@ -35,21 +41,42 @@ jobs:
           cmake -B build @options
           cmake --build build --config Release -j 4 --target speech speech-cli drama3-train-bridge
 
-      - name: Package binaries
+      - name: Package binaries and SHA256SUMS
         run: |
           $archive = "speech-cpp-drama3-win-x64-vulkan.zip"
           New-Item -ItemType Directory package -Force | Out-Null
           Copy-Item build/Release/speech.exe, build/Release/speech.dll, build/Release/drama3-train-bridge.exe package/
           Compress-Archive -Path package/* -DestinationPath $archive -Force
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          "$hash  $archive" | Out-File -FilePath SHA256SUMS -Encoding ascii -NoNewline
           Add-Content $env:GITHUB_ENV "ARCHIVE=$archive"
 
       - uses: actions/upload-artifact@v4
         with:
           name: speech-cpp-drama3-win-x64-vulkan
-          path: ${{ env.ARCHIVE }}
+          path: |
+            ${{ env.ARCHIVE }}
+            SHA256SUMS
+
+      - name: Determine release tag
+        id: rel
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/*") {
+            $tag = $env:GITHUB_REF_NAME
+          } elseif ("${{ inputs.release_tag }}" -ne "") {
+            $tag = "${{ inputs.release_tag }}"
+          } else {
+            $tag = ""
+          }
+          Add-Content $env:GITHUB_OUTPUT "tag=$tag"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.rel.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ARCHIVE }}
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: ${{ steps.rel.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            ${{ env.ARCHIVE }}
+            SHA256SUMS
